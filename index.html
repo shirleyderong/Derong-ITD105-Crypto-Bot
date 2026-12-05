@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC/USDT LSTM forecast · bzUI</title>
+  <title>BTC/USDT LSTM Trading Bot &amp; Forecast · bzUI</title>
   <script>
     // Apply the saved or OS theme before first paint to avoid a flash.
     (function () {
@@ -45,16 +45,201 @@
     .ug-stage { position: relative; height: 420px; border: 1px solid var(--bz-border, #e5e7eb); border-radius: var(--bz-radius-md, 8px); overflow: hidden; touch-action: none; }
     .ug-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
     .ug-canvas:focus-visible { outline: 2px solid var(--bz-focus-ring, #2563eb); outline-offset: -2px; }
+
+    /* Trading Bot & Virtual Wallet extensions (bzUI theme-compatible) */
+    .bot-card { padding: var(--bz-space-5); display: flex; flex-direction: column; gap: var(--bz-space-4); }
+    .bot-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--bz-space-3); }
+    .bot-badges { display: flex; align-items: center; flex-wrap: wrap; gap: var(--bz-space-2); }
+    .bot-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--bz-border, #cbd5e1); background: var(--bz-surface, rgba(148, 163, 184, 0.1));
+    }
+    .bot-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; display: inline-block; }
+    .bot-pill[data-running="true"] { border-color: #16a34a; color: #16a34a; background: rgba(22, 163, 74, 0.1); }
+    .bot-pill[data-running="true"] .bot-pill-dot { background: #16a34a; animation: live-pulse 1s infinite; }
+    .bot-pill-safe { border-color: #2563eb; color: #2563eb; background: rgba(37, 99, 235, 0.08); }
+
+    .btn-start { background: #16a34a !important; border-color: #16a34a !important; color: #ffffff !important; font-weight: 600; }
+    .btn-start:disabled, .btn-stop:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-stop { border-color: #dc2626 !important; color: #dc2626 !important; font-weight: 600; }
+
+    .wallet-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: var(--bz-space-3);
+    }
+    .wallet-stat {
+      padding: var(--bz-space-3) var(--bz-space-4);
+      border: 1px solid var(--bz-border, #e2e8f0);
+      border-radius: var(--bz-radius-md, 8px);
+      background: var(--bz-surface, rgba(148, 163, 184, 0.04));
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .wallet-stat-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--bz-text-muted, #64748b); font-weight: 600; }
+    .wallet-stat-value { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .wallet-stat-sub { font-size: 12px; color: var(--bz-text-muted, #64748b); font-variant-numeric: tabular-nums; }
+
+    .pnl-pos { color: #16a34a !important; }
+    .pnl-neg { color: #dc2626 !important; }
+    .pnl-zero { color: var(--bz-text, inherit); }
+
+    .signal-bar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: var(--bz-space-3);
+      padding: var(--bz-space-3) var(--bz-space-4);
+      border: 1px solid var(--bz-border, #e2e8f0);
+      border-radius: var(--bz-radius-md, 8px);
+      font-size: 14px; font-variant-numeric: tabular-nums;
+    }
+    .sig-badge {
+      display: inline-block; padding: 3px 10px; border-radius: 6px;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+    }
+    .sig-BUY { background: rgba(22, 163, 74, 0.15); color: #16a34a; border: 1px solid rgba(22, 163, 74, 0.4); }
+    .sig-SELL { background: rgba(220, 38, 38, 0.15); color: #dc2626; border: 1px solid rgba(220, 38, 38, 0.4); }
+    .sig-HOLD { background: rgba(100, 116, 139, 0.15); color: var(--bz-text-muted, #64748b); border: 1px solid rgba(100, 116, 139, 0.35); }
+    .pos-btc { color: #2563eb; }
+
+    .trade-table-wrap { overflow-x: auto; max-height: 340px; overflow-y: auto; border: 1px solid var(--bz-border, #e2e8f0); border-radius: var(--bz-radius-md, 8px); }
+    .trade-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; text-align: left; }
+    .trade-table th, .trade-table td { padding: 10px 12px; border-bottom: 1px solid var(--bz-border, #e2e8f0); white-space: nowrap; }
+    .trade-table th {
+      position: sticky; top: 0; z-index: 1;
+      background: var(--bz-surface, #f8fafc);
+      color: var(--bz-text-muted, #64748b);
+      font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em;
+    }
+    :root[data-theme="dark"] .trade-table th { background: #1e293b; }
+    .trade-table tbody tr:last-child td { border-bottom: none; }
+    .trade-empty { text-align: center; padding: 24px !important; color: var(--bz-text-muted, #64748b); white-space: normal !important; }
   </style>
 </head>
 <body>
   <main class="bz-container btc-page">
     <header class="bz-flex bz-justify-between bz-items-center bz-wrap bz-gap-4 bz-mb-6">
       <div>
-        <h1 class="bz-text-3xl bz-font-bold bz-m-0">BTC/USDT · LSTM forecast</h1>
-        <p class="bz-text-muted bz-m-0">Binance public klines, the selected number of recent candles (up to 1000). Vertical lines mark the LSTM input window; the line after the last candle is the forecast.</p>
+        <h1 class="bz-text-3xl bz-font-bold bz-m-0">BTC/USDT · LSTM Paper-Trading Bot</h1>
+        <p class="bz-text-muted bz-m-0">Automated simulated spot trading driven by a browser-based single-cell TinyLSTM on live Binance public klines.</p>
       </div>
     </header>
+
+    <section class="bz-card bot-card bz-mb-6" id="portfolio-section" aria-labelledby="t-wallet">
+      <div class="bot-header">
+        <div>
+          <h2 id="t-wallet" class="bz-text-lg bz-font-semibold bz-m-0">Dummy Account &amp; Portfolio Summary</h2>
+          <p class="bz-text-muted bz-m-0">Simulated local JavaScript virtual wallet evaluating closed BTC/USDT candles in real time.</p>
+        </div>
+        <div class="bot-badges">
+          <span class="bot-pill bot-pill-safe">In-Code Virtual Wallet · Paper Trading</span>
+          <span class="bot-pill" id="bot-status-pill" data-running="false">
+            <span class="bot-pill-dot"></span>
+            <span id="bot-status-text">Bot Status: Stopped</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="btc-controls">
+        <button type="button" id="btn-bot-start" class="bz-btn btn-start">Start Bot</button>
+        <button type="button" id="btn-bot-stop" class="bz-btn bz-btn-outline btn-stop" disabled>Stop Bot</button>
+        <button type="button" id="btn-bot-reset" class="bz-btn bz-btn-outline">Reset Account</button>
+
+        <label class="bz-flex bz-items-center bz-gap-2">
+          <span>Signal threshold</span>
+          <select id="signal-threshold" class="bz-form-control">
+            <option value="0.002">±0.002%</option>
+            <option value="0.005" selected>±0.005%</option>
+            <option value="0.01">±0.01%</option>
+            <option value="0.02">±0.02%</option>
+            <option value="0.05">±0.05%</option>
+            <option value="0.10">±0.10%</option>
+          </select>
+        </label>
+
+        <label class="bz-flex bz-items-center bz-gap-2">
+          <span>Order size</span>
+          <select id="trade-sizing" class="bz-form-control">
+            <option value="fixed_btc:0.01" selected>0.01 BTC (Fixed)</option>
+            <option value="fixed_btc:0.02">0.02 BTC (Fixed)</option>
+            <option value="fixed_btc:0.05">0.05 BTC (Fixed)</option>
+            <option value="pct_balance:25">25% of Balance</option>
+            <option value="pct_balance:50">50% of Balance</option>
+            <option value="pct_balance:100">100% of Balance</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="wallet-grid">
+        <div class="wallet-stat">
+          <span class="wallet-stat-label">Initial Dummy Balance</span>
+          <span class="wallet-stat-value" id="val-initial">10,000.00 USDT</span>
+          <span class="wallet-stat-sub">0.000000 BTC · Starting capital</span>
+        </div>
+        <div class="wallet-stat">
+          <span class="wallet-stat-label">Virtual USDT Balance</span>
+          <span class="wallet-stat-value" id="val-usdt">10,000.00 USDT</span>
+          <span class="wallet-stat-sub" id="val-usdt-sub">Available quote cash</span>
+        </div>
+        <div class="wallet-stat">
+          <span class="wallet-stat-label">Virtual BTC Balance</span>
+          <span class="wallet-stat-value" id="val-btc">0.000000 BTC</span>
+          <span class="wallet-stat-sub" id="val-btc-sub">≈ 0.00 USDT market value</span>
+        </div>
+        <div class="wallet-stat">
+          <span class="wallet-stat-label">Active Position State</span>
+          <span class="wallet-stat-value" id="val-position">Holding Cash</span>
+          <span class="wallet-stat-sub" id="val-eval-sub">0 closed candles evaluated</span>
+        </div>
+        <div class="wallet-stat">
+          <span class="wallet-stat-label">Total Portfolio Equity</span>
+          <span class="wallet-stat-value" id="val-equity">10,000.00 USDT</span>
+          <span class="wallet-stat-sub" id="val-mark-sub">Mark price: waiting…</span>
+        </div>
+        <div class="wallet-stat">
+          <span class="wallet-stat-label">Net Profit / Loss (PnL)</span>
+          <span class="wallet-stat-value pnl-zero" id="val-pnl">+0.00 USDT</span>
+          <span class="wallet-stat-sub pnl-zero" id="val-pnl-pct">0.0000% return vs initial</span>
+        </div>
+      </div>
+
+      <div class="signal-bar" role="status" aria-live="polite">
+        <span class="sig-badge sig-HOLD" id="signal-badge">HOLD</span>
+        <span id="signal-metrics" class="bz-font-semibold">Awaiting initial LSTM candle forecast…</span>
+        <span id="signal-reason" class="bz-text-muted">Bot stopped. Press Start Bot to enable automated execution.</span>
+      </div>
+    </section>
+
+    <section class="bz-card bot-card bz-mb-6" id="trades-section" aria-labelledby="t-trades">
+      <div class="bot-header">
+        <div>
+          <h2 id="t-trades" class="bz-text-lg bz-font-semibold bz-m-0">Simulated Trade Execution Log</h2>
+          <p class="bz-text-muted bz-m-0">Automated BUY and SELL orders executed at latest closed-candle prices from LSTM forecast signals.</p>
+        </div>
+        <span class="bot-pill" id="trade-log-count">0 Executed Trades (0 BUY · 0 SELL)</span>
+      </div>
+
+      <div class="trade-table-wrap">
+        <table class="trade-table" aria-label="Executed simulated trades">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Timestamp</th>
+              <th>Side</th>
+              <th>Exec Price (USDT)</th>
+              <th>Quantity (BTC)</th>
+              <th>Order Value (USDT)</th>
+              <th>Predicted Move</th>
+              <th>Updated Wallet Balance</th>
+              <th>Total Equity / PnL</th>
+            </tr>
+          </thead>
+          <tbody id="trade-log-body">
+            <tr>
+              <td colspan="9" class="trade-empty">No simulated trades executed yet. Click <strong>Start Bot</strong> to trade automatically on closed candles.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
     <section class="bz-card btc-card" aria-labelledby="t-chart">
       <div class="btc-controls">

@@ -1,6 +1,7 @@
 import { BzChart } from 'https://cdn.jsdelivr.net/gh/bonezegei/bzUI/dist/bzChart.min.js';
 import { TinyLSTM } from './tiny-lstm.js';
 import { createUnrollGraph } from './unroll-graph.js';
+import { PaperTradingBot } from './trading-bot.js';
 
 const SYMBOL = 'BTCUSDT';
 const HORIZON = 20;         // candles to forecast
@@ -17,6 +18,46 @@ const candlesSelect = document.getElementById('candle-count');
 const timeframeSelect = document.getElementById('timeframe');
 const liveEl = document.getElementById('live-dot');
 const accuracyEl = document.getElementById('accuracy');
+
+// Trading Bot & Virtual Wallet DOM elements
+const btnBotStart = document.getElementById('btn-bot-start');
+const btnBotStop = document.getElementById('btn-bot-stop');
+const btnBotReset = document.getElementById('btn-bot-reset');
+const thresholdSelect = document.getElementById('signal-threshold');
+const sizingSelect = document.getElementById('trade-sizing');
+const botStatusPill = document.getElementById('bot-status-pill');
+const botStatusText = document.getElementById('bot-status-text');
+const valInitialEl = document.getElementById('val-initial');
+const valUsdtEl = document.getElementById('val-usdt');
+const valUsdtSubEl = document.getElementById('val-usdt-sub');
+const valBtcEl = document.getElementById('val-btc');
+const valBtcSubEl = document.getElementById('val-btc-sub');
+const valPositionEl = document.getElementById('val-position');
+const valEvalSubEl = document.getElementById('val-eval-sub');
+const valEquityEl = document.getElementById('val-equity');
+const valMarkSubEl = document.getElementById('val-mark-sub');
+const valPnlEl = document.getElementById('val-pnl');
+const valPnlPctEl = document.getElementById('val-pnl-pct');
+const signalBadgeEl = document.getElementById('signal-badge');
+const signalMetricsEl = document.getElementById('signal-metrics');
+const signalReasonEl = document.getElementById('signal-reason');
+const tradeLogCountEl = document.getElementById('trade-log-count');
+const tradeLogBodyEl = document.getElementById('trade-log-body');
+
+function parseSizingOption(val) {
+  const [sizingMode, rawNum] = String(val).split(':');
+  return { sizingMode, tradeSizeValue: Number(rawNum) };
+}
+
+const bot = new PaperTradingBot({
+  thresholdPct: Number(thresholdSelect.value),
+  ...parseSizingOption(sizingSelect.value),
+});
+
+const fmtMoney = (n) =>
+  Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtSignedMoney = (n) => `${n >= 0 ? '+' : '-'}${fmtMoney(Math.abs(n))}`;
+const fmtPct = (n, digits = 4) => `${n >= 0 ? '+' : ''}${Number(n).toFixed(digits)}%`;
 
 const chart = new BzChart(document.getElementById('c-btc'), { type: 'candlestick', labels: [], datasets: [], height: 420 });
 
@@ -41,7 +82,6 @@ async function fetchCandles() {
   if (!res.ok) throw new Error(`Binance responded ${res.status}`);
   const rows = await res.json();
   const now = Date.now();
-  // Keep only closed candles: the one still forming changes every second and would move the model.
   return rows
     .filter((r) => r[6] < now)
     .map((r) => ({ time: r[0], o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]) }));
@@ -187,6 +227,106 @@ function updateText() {
   windowInfoEl.textContent = `Windows (training samples): ${lastNet.windows} · window size ${WINDOW}`;
 }
 
+let renderedTradeCount = 0;
+
+function renderTradeHistory() {
+  const history = bot.tradeHistory;
+  const buyCount = history.filter((t) => t.side === 'BUY').length;
+  const sellCount = history.filter((t) => t.side === 'SELL').length;
+  tradeLogCountEl.textContent = `${history.length} Executed Trade${history.length === 1 ? '' : 's'} (${buyCount} BUY · ${sellCount} SELL)`;
+
+  if (!history.length) {
+    tradeLogBodyEl.innerHTML =
+      '<tr><td colspan="9" class="trade-empty">No simulated trades executed yet. Click <strong>Start Bot</strong> to trade automatically on closed candles.</td></tr>';
+    renderedTradeCount = 0;
+    return;
+  }
+
+  if (history.length === renderedTradeCount) return;
+  renderedTradeCount = history.length;
+
+  const frag = document.createDocumentFragment();
+  for (const t of history) {
+    const tr = document.createElement('tr');
+    const pnlClass = t.pnlAfter > 0.005 ? 'pnl-pos' : t.pnlAfter < -0.005 ? 'pnl-neg' : 'pnl-zero';
+    const moveClass = t.expectedPct >= 0 ? 'pnl-pos' : 'pnl-neg';
+
+    const cells = [
+      { text: `#${t.id}` },
+      { text: `${t.timestamp} (${t.candleTimeStr})` },
+      { badge: t.side },
+      { text: `${fmtMoney(t.price)} USDT` },
+      { text: `${t.quantity.toFixed(6)} BTC` },
+      { text: `${fmtMoney(t.notionalUsdt)} USDT` },
+      { text: `${fmtPct(t.expectedPct, 4)} (→ ${fmtMoney(t.predictedPrice)})`, cls: moveClass },
+      { text: `${fmtMoney(t.usdtAfter)} USDT · ${t.btcAfter.toFixed(6)} BTC` },
+      { text: `${fmtMoney(t.equityAfter)} USDT (${fmtSignedMoney(t.pnlAfter)})`, cls: pnlClass },
+    ];
+
+    for (const c of cells) {
+      const td = document.createElement('td');
+      if (c.badge) {
+        const span = document.createElement('span');
+        span.className = `sig-badge sig-${c.badge}`;
+        span.textContent = c.badge;
+        td.appendChild(span);
+      } else {
+        td.textContent = c.text;
+        if (c.cls) td.className = c.cls;
+      }
+      tr.appendChild(td);
+    }
+    frag.appendChild(tr);
+  }
+  tradeLogBodyEl.replaceChildren(frag);
+}
+
+function updateBotUI(currentClose, predictedPrice) {
+  const summary = bot.getSummary(currentClose);
+
+  botStatusPill.dataset.running = String(summary.running);
+  botStatusText.textContent = `Bot Status: ${summary.running ? 'Running' : 'Stopped'}`;
+  btnBotStart.disabled = summary.running;
+  btnBotStop.disabled = !summary.running;
+
+  valInitialEl.textContent = `${fmtMoney(summary.initialUsdt)} USDT`;
+  valUsdtEl.textContent = `${fmtMoney(summary.usdt)} USDT`;
+  const cashShare = summary.totalEquity > 0 ? (summary.usdt / summary.totalEquity) * 100 : 100;
+  valUsdtSubEl.textContent = `${cashShare.toFixed(1)}% of portfolio equity`;
+
+  valBtcEl.textContent = `${summary.btc.toFixed(6)} BTC`;
+  valBtcSubEl.textContent = `≈ ${fmtMoney(summary.btcValueUsdt)} USDT market value`;
+
+  valPositionEl.textContent = summary.positionState;
+  valPositionEl.classList.toggle('pos-btc', summary.positionState === 'Holding BTC');
+  valEvalSubEl.textContent = `${summary.candlesEvaluated} closed candle${summary.candlesEvaluated === 1 ? '' : 's'} evaluated`;
+
+  valEquityEl.textContent = `${fmtMoney(summary.totalEquity)} USDT`;
+  valMarkSubEl.textContent =
+    Number.isFinite(currentClose) && currentClose > 0
+      ? `Mark price: ${fmtMoney(currentClose)} USDT`
+      : 'Mark price: waiting…';
+
+  const pnlClass = summary.pnlUsdt > 0.005 ? 'pnl-pos' : summary.pnlUsdt < -0.005 ? 'pnl-neg' : 'pnl-zero';
+  valPnlEl.className = `wallet-stat-value ${pnlClass}`;
+  valPnlEl.textContent = `${fmtSignedMoney(summary.pnlUsdt)} USDT`;
+  valPnlPctEl.className = `wallet-stat-sub ${pnlClass}`;
+  valPnlPctEl.textContent = `${fmtPct(summary.pnlPct, 4)} net return`;
+
+  const sig = summary.lastSignal;
+  signalBadgeEl.className = `sig-badge sig-${sig.action}`;
+  signalBadgeEl.textContent = sig.action;
+
+  if (Number.isFinite(currentClose) && Number.isFinite(predictedPrice)) {
+    const expPct = ((predictedPrice - currentClose) / currentClose) * 100;
+    signalMetricsEl.textContent =
+      `Close: ${fmtMoney(currentClose)} USDT → LSTM Forecast (${HORIZON}×${INTERVAL}): ${fmtMoney(predictedPrice)} USDT (${fmtPct(expPct, 4)})`;
+  }
+  signalReasonEl.textContent = sig.reason;
+
+  renderTradeHistory();
+}
+
 // ---- Live network graph (SVG). Geometry is built once; values refresh every tick. ----
 const NS = 'http://www.w3.org/2000/svg';
 const svg = document.getElementById('lstm-graph');
@@ -219,7 +359,7 @@ function buildGraph() {
   defs.append(marker);
   svg.replaceChildren(defs);
 
-  // [from, to, weightKey] — weightKey null for structural edges without a label.
+  // [from, to, weightKey] - weightKey null for structural edges without a label.
   const edges = [
     ['x', 'f', 'wf1'], ['hPrev', 'f', 'wf0'], ['x', 'i', 'wi1'], ['hPrev', 'i', 'wi0'],
     ['x', 'c', 'wc1'], ['hPrev', 'c', 'wc0'], ['x', 'o', 'wo1'], ['hPrev', 'o', 'wo0'],
@@ -314,13 +454,27 @@ async function tick() {
       max: Math.max(...candles.map((c) => c.h)) * 1.0005,
     };
     if (!model) resetModel();
-    forecast = trainAndForecast(closes, candles[candles.length - 1].time);
-    predictions.set(candles[candles.length - 1].time + INTERVAL_MS[INTERVAL], forecast[0]);
+    const latestCandle = candles[candles.length - 1];
+    const latestClose = closes[closes.length - 1];
+    forecast = trainAndForecast(closes, latestCandle.time);
+    const predictedPrice = forecast[HORIZON - 1];
+    predictions.set(latestCandle.time + INTERVAL_MS[INTERVAL], forecast[0]);
+
+    bot.evaluateClosedCandle({
+      candleTime: latestCandle.time,
+      latestClose,
+      predictedPrice,
+      interval: INTERVAL,
+      horizon: HORIZON,
+    });
+
+    liveEl.dataset.state = 'on';
     render();
     updateText();
     updateAccuracy();
     updateGraph();
     updateUnroll();
+    updateBotUI(latestClose, predictedPrice);
     statusEl.textContent = `Live · updated ${new Date().toLocaleTimeString()} · ${candles.length} × ${INTERVAL} candles`;
   } catch (err) {
     liveEl.dataset.state = 'error';
@@ -369,5 +523,65 @@ timeframeSelect.addEventListener('change', () => {
   recalc();
 });
 
+// ---- Trading Bot Event Listeners ----
+btnBotStart.addEventListener('click', () => {
+  bot.start();
+  if (candles.length && forecast.length === HORIZON) {
+    const latestCandle = candles[candles.length - 1];
+    const latestClose = latestCandle.c;
+    const predictedPrice = forecast[HORIZON - 1];
+    bot.evaluateClosedCandle({
+      candleTime: latestCandle.time,
+      latestClose,
+      predictedPrice,
+      interval: INTERVAL,
+      horizon: HORIZON,
+    });
+    updateBotUI(latestClose, predictedPrice);
+  } else {
+    updateBotUI(NaN, NaN);
+  }
+});
+
+btnBotStop.addEventListener('click', () => {
+  bot.stop();
+  const latestClose = candles.length ? candles[candles.length - 1].c : NaN;
+  const predictedPrice = forecast.length === HORIZON ? forecast[HORIZON - 1] : NaN;
+  updateBotUI(latestClose, predictedPrice);
+});
+
+btnBotReset.addEventListener('click', () => {
+  bot.stop();
+  bot.resetWallet();
+  renderedTradeCount = -1;
+  const latestClose = candles.length ? candles[candles.length - 1].c : NaN;
+  const predictedPrice = forecast.length === HORIZON ? forecast[HORIZON - 1] : NaN;
+  if (Number.isFinite(latestClose) && Number.isFinite(predictedPrice)) {
+    bot.evaluateClosedCandle({
+      candleTime: candles[candles.length - 1].time,
+      latestClose,
+      predictedPrice,
+      interval: INTERVAL,
+      horizon: HORIZON,
+    });
+  }
+  updateBotUI(latestClose, predictedPrice);
+});
+
+thresholdSelect.addEventListener('change', () => {
+  bot.setConfig({ thresholdPct: Number(thresholdSelect.value) });
+  const latestClose = candles.length ? candles[candles.length - 1].c : NaN;
+  const predictedPrice = forecast.length === HORIZON ? forecast[HORIZON - 1] : NaN;
+  updateBotUI(latestClose, predictedPrice);
+});
+
+sizingSelect.addEventListener('change', () => {
+  bot.setConfig(parseSizingOption(sizingSelect.value));
+  const latestClose = candles.length ? candles[candles.length - 1].c : NaN;
+  const predictedPrice = forecast.length === HORIZON ? forecast[HORIZON - 1] : NaN;
+  updateBotUI(latestClose, predictedPrice);
+});
+
+updateBotUI(NaN, NaN);
 tick();
 setInterval(tick, TICK_MS);
